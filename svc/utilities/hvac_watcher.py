@@ -11,7 +11,17 @@ def start_hvac_watcher():
 
 
 def _watch_hvac():
-    thermostat_service.stop_hvac()
+    __stop_hvac_safely()
     while True:
-        thermostat_service.run_thermostat()
+        try:
+            thermostat_service.run_thermostat()
+        except Exception:
+            __stop_hvac_safely()
         time.sleep(Hvac.WATCH_INTERVAL_SECONDS)
+
+
+def __stop_hvac_safely():
+    try:
+        thermostat_service.stop_hvac()
+    except Exception:
+        pass
