@@ -1,11 +1,11 @@
 import logging
-from functools import partial
+import threading
+import time
 
 import pika
 
 from svc.config.settings_state import Settings
 from svc.constants.home_automation import Hvac
-from svc.utilities.event_client import MyThread
 
 
 class RabbitMQClient:
@@ -16,26 +16,8 @@ class RabbitMQClient:
         self._channel = None
 
     def start_consumer(self, worker_function):
-        t = MyThread.get_instance()
-        bound_worker = partial(self._consume, worker_function)
-        t.initialize(bound_worker)
-        t.start()
-
-    def stop_consumer(self):
-        if not self._connection or not self._channel:
-            return
-
-        try:
-            self._connection.add_callback_threadsafe(lambda: self._channel.stop_consuming())
-        except Exception:
-            pass
-
-        t = MyThread.get_instance()
-        t.stop()
-        try:
-            t.join(5)
-        except RuntimeError:
-            pass
+        thread = threading.Thread(target=self._consume, args=(worker_function,), daemon=True)
+        thread.start()
 
     def _open_connection(self):
         credentials = pika.PlainCredentials(self.settings.user_name, self.settings.password)
@@ -43,8 +25,7 @@ class RabbitMQClient:
         return pika.BlockingConnection(params)
 
     def _consume(self, worker_function):
-        thread = MyThread.get_instance()
-        while not thread.stopped.is_set():
+        while True:
             try:
                 self._connection = self._open_connection()
                 self._channel = self._connection.channel()
@@ -54,7 +35,8 @@ class RabbitMQClient:
             except Exception:
                 logging.exception('Queue consumer disconnected')
             finally:
-                self._connection.close() if self._connection != None and self._connection.is_open else None
+                if self._connection is not None and self._connection.is_open:
+                    self._connection.close()
                 self._connection = None
                 self._channel = None
-            thread.stopped.wait(Hvac.RECONNECT_SECONDS)
+            time.sleep(Hvac.RECONNECT_SECONDS)
